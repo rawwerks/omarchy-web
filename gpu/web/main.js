@@ -38,8 +38,12 @@ const focusHint = document.getElementById("focus-hint");
 const btnAudio = document.getElementById("btn-audio");
 const btnConsole = document.getElementById("btn-console");
 const btnShot = document.getElementById("btn-shot");
+const btnKiosk = document.getElementById("btn-kiosk");
 const btnFullscreen = document.getElementById("btn-fullscreen");
 const btnStop = document.getElementById("btn-stop");
+const kioskPill = document.getElementById("kiosk-pill");
+const btnKioskExit = document.getElementById("btn-kiosk-exit");
+const btnKioskFullscreen = document.getElementById("btn-kiosk-fullscreen");
 
 const consoleDrawer = document.getElementById("console-drawer");
 const consoleOut = document.getElementById("console-output");
@@ -120,6 +124,21 @@ fi
 
 let armed = false;
 let disarmTimer = 0;
+const instantBoot = params.get("instant") === "1";
+
+function setKiosk(on) {
+  const active = !!on;
+  appEl.dataset.kiosk = String(active);
+  btnKiosk?.setAttribute("aria-pressed", String(active));
+  if (kioskPill) kioskPill.hidden = !active;
+  window.dispatchEvent(new Event("resize"));
+}
+if (params.get("kiosk") === "1") {
+  setKiosk(true);
+}
+if (instantBoot && armHint) {
+  armHint.textContent = "Instant launch enabled — single click boots Omarchy.";
+}
 
 const consoleLines = [];
 const MAX_CONSOLE_LINES = 600;
@@ -771,10 +790,26 @@ function cleanupVm() {
 // browser sees it. Support Right Alt (incl. AltGraph on EU/Nordic keyboards),
 // Ctrl+Alt+<key> -> Super+<key>, a one-shot Super button, and clickable chords.
 const KEY_LEFTMETA = 125;
+const KEY_RIGHTMETA = 126;
 const KEY_LEFTCTRL = 29;
 const KEY_RIGHTCTRL = 97;
 const KEY_LEFTALT = 56;
 const KEY_RIGHTALT = 100;
+const LOCKED_KEYS = [
+  "MetaLeft",
+  "MetaRight",
+  "AltLeft",
+  "AltRight",
+  "KeyW",
+  "KeyT",
+  "KeyN",
+  "KeyQ",
+  "Space",
+  "Tab",
+  "Escape",
+];
+const IS_APPLE_HOST = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const metaHeldKeys = new Set();
 const btnSuperSticky = document.getElementById("btn-super-sticky");
 
 let inputCaptured = false;
@@ -790,9 +825,10 @@ function setCaptured(on) {
     canvas.focus({ preventScroll: true });
     audio?.resume();
     if (document.fullscreenElement) {
-      navigator.keyboard?.lock?.().catch(() => {});
+      navigator.keyboard?.lock?.(LOCKED_KEYS).catch(() => {});
     }
   } else {
+    metaHeldKeys.clear();
     vm?.evdev?.releaseAll();
   }
 }
@@ -842,7 +878,7 @@ window.addEventListener("keydown", (e) => {
   }
 
   // Ctrl + Alt + <key> -> Guest Super + <key> (works on Omarchy/Hyprland/macOS hosts!)
-  const isModOnly = k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT || k === KEY_RIGHTALT || k === KEY_LEFTMETA;
+  const isModOnly = k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT || k === KEY_RIGHTALT || k === KEY_LEFTMETA || k === KEY_RIGHTMETA;
   if (e.ctrlKey && e.altKey && !isAltRight(e) && !isModOnly) {
     e.preventDefault();
     e.stopPropagation();
@@ -853,6 +889,11 @@ window.addEventListener("keydown", (e) => {
     vm.evdev.key(k, true);
     ctrlAltMappedKey = k;
     return;
+  }
+
+  // macOS swallows keyup for non-modifier keys pressed while Command (Meta) is held.
+  if (IS_APPLE_HOST && e.metaKey && !isModOnly) {
+    metaHeldKeys.add(k);
   }
 
   vm.evdev.key(k, true);
@@ -874,6 +915,13 @@ window.addEventListener("keyup", (e) => {
     return;
   }
 
+  if (IS_APPLE_HOST && (k === KEY_LEFTMETA || k === KEY_RIGHTMETA) && metaHeldKeys.size > 0) {
+    for (const held of metaHeldKeys) vm.evdev.key(held, false);
+    metaHeldKeys.clear();
+  } else {
+    metaHeldKeys.delete(k);
+  }
+
   vm.evdev.key(k, false);
   e.preventDefault();
   e.stopPropagation();
@@ -891,9 +939,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("fullscreenchange", () => {
-  if (document.fullscreenElement && shown) {
-    setCaptured(true);
-    navigator.keyboard?.lock?.().catch(() => {});
+  if (document.fullscreenElement) {
+    navigator.keyboard?.lock?.(LOCKED_KEYS).catch(() => {});
+    if (shown) setCaptured(true);
+  } else {
+    navigator.keyboard?.unlock?.();
   }
 });
 
@@ -939,8 +989,8 @@ for (const btn of document.querySelectorAll("[data-chord]")) {
 // ── Chrome controls ────────────────────────────────────────────────
 bootBtn.addEventListener("click", () => {
   if (bootBtn.disabled) return;
-  if (!armed) armBoot();
-  else boot();
+  if (instantBoot || armed) boot();
+  else armBoot();
 });
 disarmBtn.addEventListener("click", disarmBoot);
 btnCancelBoot.addEventListener("click", cancelBoot);
@@ -986,9 +1036,19 @@ consoleForm.addEventListener("submit", (e) => {
   consoleInput.value = "";
 });
 
-btnFullscreen.addEventListener("click", () => {
+function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else displayFrame.requestFullscreen?.().catch(() => {});
+}
+btnFullscreen.addEventListener("click", toggleFullscreen);
+btnKiosk?.addEventListener("click", () => setKiosk(appEl.dataset.kiosk !== "true"));
+btnKioskExit?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setKiosk(false);
+});
+btnKioskFullscreen?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleFullscreen();
 });
 
 window.shot = (name = "shot.png") => new Promise((resolve) => {
