@@ -3,6 +3,7 @@
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
 import { createDisplayController, pointerPosInCanvas } from "./display.js";
 import { attachSessionBridge } from "./clipboard.js";
+import { installGuestAppFixes } from "./apps.js";
 
 const params = new URLSearchParams(location.search);
 
@@ -507,6 +508,7 @@ function markDisplayLive(mode) {
   focusHint.hidden = true;
   setCaptured(true);
   syncGuestCursor(vm);
+  installGuestAppFixes(vm, { log });
   log(`desktop live (${mode}) after ${((performance.now() - bootStartedAt) / 1000).toFixed(1)}s`);
 }
 
@@ -724,6 +726,7 @@ async function boot() {
     displayCtl.attach(vm);
     syncGuestCursor(vm);
     sessionBridge = attachSessionBridge(vm, { canvas, log });
+    installGuestAppFixes(vm, { log });
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
