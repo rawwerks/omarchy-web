@@ -176,18 +176,32 @@
 
         <!-- Click-to-focus hint when running and unfocused -->
         <div class="focus-hint" id="focus-hint" hidden>
-          Click display to capture keyboard
+          Click display to capture keyboard · use Right Alt or Ctrl+Alt for Super
         </div>
       </div>
     </main>
 
     <footer class="dockbar">
-      <div class="shortcuts" aria-label="Keyboard shortcuts">
-        <span class="shortcut"><kbd>Right Alt</kbd> Super</span>
-        <span class="shortcut"><kbd>Super</kbd><kbd>Return</kbd> Terminal</span>
-        <span class="shortcut"><kbd>Super</kbd><kbd>Space</kbd> Apps</span>
-        <span class="shortcut"><kbd>Super</kbd><kbd>W</kbd> Close</span>
-        <span class="shortcut"><kbd>Super</kbd><kbd>1–4</kbd> Workspaces</span>
+      <div class="shortcuts" aria-label="Guest shortcuts">
+        <button class="dock-action" id="btn-super-sticky" type="button" aria-pressed="false" title="Toggle one-shot Super modifier for the next keypress (or hold Right Alt / Ctrl+Alt)">
+          <kbd>Super</kbd> <span>Next key</span>
+        </button>
+        <button class="dock-action" data-chord="125,28" type="button" title="Send Super+Return (Terminal)">
+          <kbd>Return</kbd> <span>Terminal</span>
+        </button>
+        <button class="dock-action" data-chord="125,57" type="button" title="Send Super+Space (Omarchy Menu)">
+          <kbd>Space</kbd> <span>Menu</span>
+        </button>
+        <button class="dock-action" data-chord="125,17" type="button" title="Send Super+W (Close Window)">
+          <kbd>W</kbd> <span>Close</span>
+        </button>
+        <span class="ws-group" aria-label="Workspaces">
+          <button class="dock-ws" data-chord="125,2" type="button" title="Workspace 1 (Super+1)">1</button>
+          <button class="dock-ws" data-chord="125,3" type="button" title="Workspace 2 (Super+2)">2</button>
+          <button class="dock-ws" data-chord="125,4" type="button" title="Workspace 3 (Super+3)">3</button>
+          <button class="dock-ws" data-chord="125,5" type="button" title="Workspace 4 (Super+4)">4</button>
+        </span>
+        <span class="shortcut host-note"><kbd>Right Alt</kbd> or <kbd>Ctrl+Alt</kbd> = Guest Super</span>
       </div>
       <div class="telemetry" id="telemetry">
         <span id="tel-gpu">virtio-gpu 3D</span>

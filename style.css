@@ -210,6 +210,11 @@ html, body {
   background: #0d0f17;
   box-shadow: 0 32px 90px -24px rgba(0, 0, 0, 0.78), 0 8px 24px -8px rgba(0, 0, 0, 0.55);
   overflow: hidden;
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+.display-frame.captured {
+  border-color: rgba(122, 162, 247, 0.55);
+  box-shadow: 0 32px 90px -24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(122, 162, 247, 0.25);
 }
 
 .display-frame:fullscreen {
@@ -659,7 +664,7 @@ html, body {
 .shortcuts {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -668,6 +673,55 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.host-note {
+  margin-left: 6px;
+  color: var(--fg-dim);
+  font-size: 11.5px;
+}
+
+.dock-action,
+.dock-ws {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.dock-ws {
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ws-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.dock-action:hover,
+.dock-ws:hover {
+  border-color: var(--border-strong);
+  color: var(--fg);
+  background: var(--surface-raised);
+}
+.dock-action[aria-pressed="true"] {
+  border-color: rgba(224, 175, 104, 0.7);
+  background: rgba(224, 175, 104, 0.18);
+  color: var(--warn);
+}
+.dock-action kbd {
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
 }
 
 kbd {

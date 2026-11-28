@@ -420,7 +420,8 @@ function markDisplayLive(mode) {
   btnShot.hidden = false;
   btnStop.hidden = false;
   btnAudio.hidden = false;
-  focusHint.hidden = document.activeElement === canvas;
+  focusHint.hidden = true;
+  setCaptured(true);
   log(`desktop live (${mode}) after ${((performance.now() - bootStartedAt) / 1000).toFixed(1)}s`);
 }
 
@@ -657,59 +658,155 @@ function cleanupVm() {
   shown = false;
   firstGpuFrameAt = 0;
   lastRevealProbeAt = 0;
+  setCaptured(false);
+  setSuperSticky(false);
   focusHint.hidden = true;
   btnStop.hidden = true;
   btnShot.hidden = true;
   btnAudio.hidden = true;
   canvas.classList.remove("captured");
+  displayFrame.classList.remove("captured");
   telUptime.textContent = "standby";
   audio?.close().catch(() => {});
   audio = null;
 }
 
 // ── Keyboard & pointer passthrough (evdev) ─────────────────────────
+// Host Linux/Hyprland/Omarchy compositors intercept physical Super before the
+// browser sees it. Support Right Alt (incl. AltGraph on EU/Nordic keyboards),
+// Ctrl+Alt+<key> -> Super+<key>, a one-shot Super button, and clickable chords.
 const KEY_LEFTMETA = 125;
-const mapCode = (e) => (e.code === "AltRight" ? KEY_LEFTMETA : domCodeToLinux(e.code));
+const KEY_LEFTCTRL = 29;
+const KEY_RIGHTCTRL = 97;
+const KEY_LEFTALT = 56;
+const KEY_RIGHTALT = 100;
+const btnSuperSticky = document.getElementById("btn-super-sticky");
 
-for (const type of ["keydown", "keyup"]) {
-  canvas.addEventListener(type, (e) => {
-    if (!vm?.evdev) return;
-    const k = mapCode(e);
-    if (k) {
-      vm.evdev.key(k, type === "keydown");
-      e.preventDefault();
+let inputCaptured = false;
+let superSticky = false;
+let ctrlAltMappedKey = 0;
+
+function setCaptured(on) {
+  inputCaptured = !!(on && shown && vm);
+  canvas.classList.toggle("captured", inputCaptured);
+  displayFrame.classList.toggle("captured", inputCaptured);
+  focusHint.hidden = !shown || inputCaptured;
+  if (inputCaptured) {
+    canvas.focus({ preventScroll: true });
+    audio?.resume();
+    if (document.fullscreenElement) {
+      navigator.keyboard?.lock?.().catch(() => {});
     }
-  });
+  } else {
+    vm?.evdev?.releaseAll();
+  }
 }
 
+function setSuperSticky(on) {
+  superSticky = !!on;
+  if (btnSuperSticky) btnSuperSticky.setAttribute("aria-pressed", String(superSticky));
+}
+
+function sendChord(codes) {
+  if (!vm?.evdev) return;
+  for (const c of codes) vm.evdev.key(c, true);
+  setTimeout(() => {
+    for (let i = codes.length - 1; i >= 0; i--) vm?.evdev?.key(codes[i], false);
+  }, 90);
+  setCaptured(true);
+}
+
+const isAltRight = (e) => e.code === "AltRight" || e.key === "AltGraph";
+const mapCode = (e) => (isAltRight(e) ? KEY_LEFTMETA : domCodeToLinux(e.code));
+
+function isTextControl(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+}
+
+// Capture on window (capture phase) whenever the display is active so keys never
+// get lost if canvas focus shifts, while staying out of the way of Console input.
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (armed) disarmBoot();
-    else if (!bootOverlay.hidden && !shown) cancelBoot();
+    if (armed) { disarmBoot(); return; }
+    if (!bootOverlay.hidden && !shown) { cancelBoot(); return; }
+  }
+  if (!inputCaptured || !vm?.evdev || !consoleDrawer.hidden || isTextControl(document.activeElement)) return;
+
+  const k = mapCode(e);
+  if (!k) return;
+
+  // One-shot sticky Super: wrap the next non-modifier keypress in guest Super
+  if (superSticky && k !== KEY_LEFTMETA && k !== KEY_LEFTCTRL && k !== KEY_RIGHTCTRL && k !== KEY_LEFTALT && k !== KEY_RIGHTALT) {
+    e.preventDefault();
+    e.stopPropagation();
+    setSuperSticky(false);
+    sendChord([KEY_LEFTMETA, k]);
+    return;
+  }
+
+  // Ctrl + Alt + <key> -> Guest Super + <key> (works on Omarchy/Hyprland/macOS hosts!)
+  const isModOnly = k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT || k === KEY_RIGHTALT || k === KEY_LEFTMETA;
+  if (e.ctrlKey && e.altKey && !isAltRight(e) && !isModOnly) {
+    e.preventDefault();
+    e.stopPropagation();
+    vm.evdev.key(KEY_LEFTCTRL, false);
+    vm.evdev.key(KEY_RIGHTCTRL, false);
+    vm.evdev.key(KEY_LEFTALT, false);
+    vm.evdev.key(KEY_LEFTMETA, true);
+    vm.evdev.key(k, true);
+    ctrlAltMappedKey = k;
+    return;
+  }
+
+  vm.evdev.key(k, true);
+  e.preventDefault();
+  e.stopPropagation();
+}, { capture: true });
+
+window.addEventListener("keyup", (e) => {
+  if (!inputCaptured || !vm?.evdev || !consoleDrawer.hidden || isTextControl(document.activeElement)) return;
+  const k = mapCode(e);
+  if (!k) return;
+
+  if (ctrlAltMappedKey && (k === ctrlAltMappedKey || k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT)) {
+    vm.evdev.key(ctrlAltMappedKey, false);
+    vm.evdev.key(KEY_LEFTMETA, false);
+    ctrlAltMappedKey = 0;
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+
+  vm.evdev.key(k, false);
+  e.preventDefault();
+  e.stopPropagation();
+}, { capture: true });
+
+window.addEventListener("blur", () => {
+  ctrlAltMappedKey = 0;
+  setCaptured(false);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    ctrlAltMappedKey = 0;
+    setCaptured(false);
   }
 });
 
-canvas.addEventListener("focus", () => {
-  canvas.classList.add("captured");
-  focusHint.hidden = true;
-  audio?.resume();
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement && shown) {
+    setCaptured(true);
+    navigator.keyboard?.lock?.().catch(() => {});
+  }
 });
 
-canvas.addEventListener("blur", () => {
-  canvas.classList.remove("captured");
-  vm?.evdev?.releaseAll();
-  if (shown) focusHint.hidden = false;
-});
-
-window.addEventListener("blur", () => vm?.evdev?.releaseAll());
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) vm?.evdev?.releaseAll();
-});
-
-canvas.addEventListener("click", () => {
-  canvas.focus();
-  audio?.resume();
-  navigator.keyboard?.lock?.().catch(() => {});
+// Click anywhere on the display frame or canvas to capture keyboard & focus!
+displayFrame.addEventListener("pointerdown", (e) => {
+  if (!shown) return;
+  if (!consoleDrawer.hidden) toggleConsole(false);
+  setCaptured(true);
 });
 
 const BTN = [0x110, 0x112, 0x111]; // left, middle, right
@@ -723,7 +820,7 @@ const pointerPos = (e) => {
 
 canvas.addEventListener("pointermove", (e) => vm?.evdev?.moveTo(...pointerPos(e)));
 canvas.addEventListener("pointerdown", (e) => {
-  canvas.focus();
+  if (shown) setCaptured(true);
   audio?.resume();
   vm?.evdev?.moveTo(...pointerPos(e));
   vm?.evdev?.tabletButton(BTN[e.button] ?? BTN[0], true);
@@ -737,6 +834,18 @@ canvas.addEventListener("wheel", (e) => {
   vm.evdev.tabletWheel(e.deltaY < 0 ? 1 : -1);
   e.preventDefault();
 }, { passive: false });
+
+// Clickable dock shortcut buttons (work even when host Omarchy owns Super)
+btnSuperSticky?.addEventListener("click", () => {
+  setSuperSticky(!superSticky);
+  if (shown) setCaptured(true);
+});
+for (const btn of document.querySelectorAll("[data-chord]")) {
+  btn.addEventListener("click", () => {
+    const codes = btn.dataset.chord.split(",").map(Number).filter(Boolean);
+    if (codes.length) sendChord(codes);
+  });
+}
 
 // ── Chrome controls ────────────────────────────────────────────────
 bootBtn.addEventListener("click", () => {
