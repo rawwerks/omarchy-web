@@ -202,8 +202,8 @@ html, body {
 
 .display-frame {
   position: relative;
-  width: min(100%, calc((100dvh - 126px) * 16 / 9));
-  aspect-ratio: 16 / 9;
+  width: 100%;
+  height: 100%;
   max-height: 100%;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -211,6 +211,11 @@ html, body {
   box-shadow: 0 32px 90px -24px rgba(0, 0, 0, 0.78), 0 8px 24px -8px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+.display-frame[data-aspect="16:9"] {
+  width: min(100%, calc((100dvh - 126px) * 16 / 9));
+  height: auto;
+  aspect-ratio: 16 / 9;
 }
 .display-frame.captured {
   border-color: rgba(122, 162, 247, 0.55);

@@ -1,9 +1,8 @@
 // Omarchy 4.5 in a browser tab — works on both GitHub Pages (chunked zstd EROFS
 // via sw.js + COOP/COEP, with direct-chunk fallback if SW is bypassed) and local serve.mjs.
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
+import { createDisplayController, pointerPosInCanvas } from "./display.js";
 
-const W = 1280;
-const H = 720;
 const params = new URLSearchParams(location.search);
 
 const appEl = document.querySelector(".app");
@@ -22,6 +21,7 @@ const disarmBtn = document.getElementById("btn-disarm");
 const armHint = document.getElementById("arm-hint");
 const cfgCpus = document.getElementById("cfg-cpus");
 const cfgMem = document.getElementById("cfg-mem");
+const cfgDisplay = document.getElementById("cfg-display");
 
 const bootOverlay = document.getElementById("boot-overlay");
 const bootStageText = document.getElementById("boot-stage-text");
@@ -53,6 +53,7 @@ const telUptime = document.getElementById("tel-uptime");
 
 if (params.get("cpus")) cfgCpus.value = params.get("cpus");
 if (params.get("mem")) cfgMem.value = params.get("mem");
+if (params.get("display") && cfgDisplay) cfgDisplay.value = params.get("display");
 
 let vm = null;
 let audio = null;
@@ -71,6 +72,7 @@ let estimatedBootBytes = 140 * 1024 * 1024;
 let imageSource = null; // { kind: "erofs", totalSize, estBootBytes } | { kind: "local", totalSize, estBootBytes }
 let firstGpuFrameAt = 0;
 let lastRevealProbeAt = 0;
+let canvasNeedsRedraw = false;
 
 let armed = false;
 let disarmTimer = 0;
@@ -146,6 +148,21 @@ const log = (msg) => {
     fetch("./log", { method: "POST", body: `${new Date().toISOString()} ${msg}` }).catch(() => {});
   }
 };
+
+const displayCtl = createDisplayController({
+  frameEl: displayFrame,
+  selectEl: cfgDisplay,
+  params,
+  log,
+});
+function formatResLabel(w, h) {
+  const s = displayCtl.getSpec();
+  return s.scale > 1 ? `${w}×${h} @${s.scale}x` : `${w}×${h}`;
+}
+{
+  const s = displayCtl.getSpec();
+  telRes.textContent = formatResLabel(s.width, s.height);
+}
 
 function showError(msg) {
   launcherErr.textContent = msg;
@@ -396,9 +413,13 @@ async function runPreflight() {
 // not just Hyprland's initial empty black screen before Quickshell finishes.
 function hasDesktopPixels() {
   try {
-    const pts = [[300, 200], [640, 360], [980, 220], [420, 520], [900, 520]];
+    const cw = Math.max(16, canvas.width || 1280);
+    const ch = Math.max(16, canvas.height || 720);
+    const pts = [[0.23, 0.28], [0.5, 0.5], [0.76, 0.3], [0.33, 0.72], [0.7, 0.72]];
     let sum = 0;
-    for (const [x, y] of pts) {
+    for (const [fx, fy] of pts) {
+      const x = Math.min(cw - 1, Math.floor(cw * fx));
+      const y = Math.min(ch - 1, Math.floor(ch * fy));
       const d = ctx.getImageData(x, y, 1, 1).data;
       sum += d[0] + d[1] + d[2];
     }
@@ -434,12 +455,14 @@ function maybeRevealDesktop(mode, now) {
     setStep("desktop");
     setProgress(95, "Starting Quickshell bar & Tokyo Night desktop…");
     log(`first GPU frame (${mode}) after ${((now - bootStartedAt) / 1000).toFixed(1)}s — waiting for desktop shell`);
+    displayCtl.ensureApplied();
   }
   if (now - lastRevealProbeAt >= 400) {
     lastRevealProbeAt = now;
     const waitedMs = now - firstGpuFrameAt;
     if (hasDesktopPixels() || waitedMs > 75000) {
       markDisplayLive(mode);
+      displayCtl.ensureApplied();
     } else if (waitedMs > 5000 && bootProgressPct < 99) {
       setProgress(Math.min(99, 95 + Math.floor(waitedMs / 8000)));
     }
@@ -448,8 +471,16 @@ function maybeRevealDesktop(mode, now) {
 
 function drawLoop(now) {
   if (!vm) return;
-  const g = vm.gl?.gpu?.drawFrame(ctx);
+  const sc = vm.gl?.gpu?.scanout;
+  if (sc && sc.width > 0 && sc.height > 0 && (canvas.width !== sc.width || canvas.height !== sc.height)) {
+    canvas.width = sc.width;
+    canvas.height = sc.height;
+    telRes.textContent = formatResLabel(sc.width, sc.height);
+    canvasNeedsRedraw = true;
+  }
+  const g = vm.gl?.gpu?.drawFrame(ctx, canvasNeedsRedraw);
   if (g === true) {
+    canvasNeedsRedraw = false;
     frameCount++;
     maybeRevealDesktop("virtio-gpu 3D (virgl)", now);
   } else if (g === null) {
@@ -458,7 +489,7 @@ function drawLoop(now) {
       if (canvas.width !== f.width || canvas.height !== f.height) {
         canvas.width = f.width;
         canvas.height = f.height;
-        telRes.textContent = `${f.width}×${f.height}`;
+        telRes.textContent = formatResLabel(f.width, f.height);
       }
       ctx.putImageData(new ImageData(f.data, f.width, f.height), 0, 0);
       frameCount++;
@@ -574,6 +605,11 @@ async function boot() {
       ? [{ kind: "data", template: "bundled", name: "omarchy-erofs-data" }]
       : [{ kind: "http", url: new URL("./disk/omarchy.img", location.href).href, persist: "omarchy-web-v2" }];
 
+    const initialSpec = displayCtl.getSpec();
+    canvas.width = initialSpec.width;
+    canvas.height = initialSpec.height;
+    telRes.textContent = formatResLabel(initialSpec.width, initialSpec.height);
+
     let lastKernelLoaded = 0;
     const instance = await createKernel({
       worker: useWorker,
@@ -582,7 +618,15 @@ async function boot() {
       signal: bootAbort.signal,
       distro: distroOpt,
       disks,
-      display: { width: W, height: H, dpi: 96 },
+      display: () => {
+        const s = displayCtl.getSpec();
+        return { width: s.width, height: s.height, dpi: s.dpi };
+      },
+      onDisplay: (mode) => {
+        if (mode && mode.width > 0 && mode.height > 0) {
+          telRes.textContent = formatResLabel(mode.width, mode.height);
+        }
+      },
       sound: audio,
       gpu: true,
       gl: { forwarder: false },
@@ -613,6 +657,7 @@ async function boot() {
 
     vm = instance;
     window.vm = vm;
+    displayCtl.attach(vm);
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
@@ -653,6 +698,7 @@ function cleanupVm() {
   rafId = 0;
   timerId = 0;
   bootAbort = null;
+  displayCtl.detach();
   vm = null;
   window.vm = null;
   shown = false;
@@ -810,13 +856,7 @@ displayFrame.addEventListener("pointerdown", (e) => {
 });
 
 const BTN = [0x110, 0x112, 0x111]; // left, middle, right
-const pointerPos = (e) => {
-  const r = canvas.getBoundingClientRect();
-  return [
-    Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
-    Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)),
-  ];
-};
+const pointerPos = (e) => pointerPosInCanvas(canvas, e.clientX, e.clientY);
 
 canvas.addEventListener("pointermove", (e) => vm?.evdev?.moveTo(...pointerPos(e)));
 canvas.addEventListener("pointerdown", (e) => {
