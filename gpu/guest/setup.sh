@@ -149,6 +149,50 @@ exec env QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 /usr/bin/quickshell "
 QS
 chmod 0755 /usr/local/bin/quickshell
 
+if [ -x /usr/bin/omacalc ]; then
+  cat > /usr/local/bin/omacalc <<'CALC'
+#!/bin/sh
+exec env QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" /usr/bin/omacalc "$@"
+CALC
+  chmod 0755 /usr/local/bin/omacalc
+fi
+
+# Fast browser-mode uwsm-app launcher (Hyprland starts directly without uwsm)
+cat > /usr/local/bin/uwsm-app <<'UWSM'
+#!/bin/bash
+set -u
+[ "${1:-}" = "ping" ] || [ "${1:-}" = "stop" ] && exit 0
+want_term=0
+case "${0##*/}" in uwsm-terminal*) want_term=1 ;; esac
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -T) want_term=1; shift ;;
+    -t|-a|-u|-d|-s) shift 2 2>/dev/null || shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$#" -gt 0 ] || exit 0
+UID_=$(id -u)
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID_}"
+export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+export PATH="/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin"
+export LANG="${LANG:-en_US.UTF-8}"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+export QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}"
+export QT_IMAGEIO_MAXALLOC="${QT_IMAGEIO_MAXALLOC:-512}"
+export GSK_RENDERER="${GSK_RENDERER:-cairo}"
+[ "$#" -eq 1 ] && [[ "$1" == *.desktop ]] && [ -x /usr/bin/gtk-launch ] && set -- /usr/bin/gtk-launch "$1"
+if [ "$want_term" = "1" ]; then
+  setsid -f xdg-terminal-exec "$@" </dev/null >/dev/null 2>&1 &
+else
+  setsid -f "$@" </dev/null >/dev/null 2>&1 &
+fi
+exit 0
+UWSM
+chmod 0755 /usr/local/bin/uwsm-app
+
 sed -i 's/implicitHeight: root.vertical ? 0 : (screen ? screen.height : thickness)/implicitHeight: root.vertical ? 0 : thickness/' /usr/share/omarchy/shell/plugins/bar/Bar.qml || true
 sed -i 's/implicitWidth: root.vertical ? (screen ? screen.width : thickness) : 0/implicitWidth: root.vertical ? thickness : 0/' /usr/share/omarchy/shell/plugins/bar/Bar.qml || true
 sed -i 's/visible: root.startupPending/visible: false/' /usr/share/omarchy/shell/services/BackgroundIntro.qml || true
@@ -169,6 +213,7 @@ for tdir in /usr/share/omarchy/themes/*; do
 done
 sudo -u "$OMARCHY_USER" mkdir -p "/home/$OMARCHY_USER/.local/state/omarchy/toggles" "/home/$OMARCHY_USER/.local/state/omarchy/done"
 sudo -u "$OMARCHY_USER" touch "/home/$OMARCHY_USER/.local/state/omarchy/toggles/background-intros-off"
+sudo -u "$OMARCHY_USER" touch "/home/$OMARCHY_USER/.local/state/omarchy/toggles/screensaver-off"
 sudo -u "$OMARCHY_USER" touch "/home/$OMARCHY_USER/.local/state/omarchy/done/first-run-user"
 
 # Install desktop & VT-less seatd services

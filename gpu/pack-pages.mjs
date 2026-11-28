@@ -145,8 +145,10 @@ rmSync(PAGES_DIR, { recursive: true, force: true });
 mkdirSync(join(PAGES_DIR, "distros", "chunks"), { recursive: true });
 mkdirSync(join(PAGES_DIR, "unkernel"), { recursive: true });
 
-for (const entry of ["index.html", "how-it-works.html", "style.css", "main.js", "sw.js", "assets", "fonts"]) {
-  cpSync(join(GPU_DIR, "web", entry), join(PAGES_DIR, entry), { recursive: true });
+for (const entry of ["index.html", "how-it-works.html", "style.css", "main.js", "apps.js", "sw.js", "assets", "fonts"]) {
+  if (existsSync(join(GPU_DIR, "web", entry))) {
+    cpSync(join(GPU_DIR, "web", entry), join(PAGES_DIR, entry), { recursive: true });
+  }
 }
 for (const entry of ["web.mjs", "unkernel.wasm", "virgl.mjs", "virgl.wasm", "kwvk-naga.wasm", "_chunks"]) {
   const src = join(GPU_DIR, "pkg/package/dist", entry);
