@@ -2,6 +2,7 @@
 // via sw.js + COOP/COEP, with direct-chunk fallback if SW is bypassed) and local serve.mjs.
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
 import { createDisplayController, pointerPosInCanvas } from "./display.js";
+import { attachSessionBridge } from "./clipboard.js";
 
 const params = new URLSearchParams(location.search);
 
@@ -59,6 +60,7 @@ appEl.dataset.cursor = useGuestCursor ? "guest" : "host";
 
 let vm = null;
 let audio = null;
+let sessionBridge = null;
 let bootAbort = null;
 let cancelled = false;
 let shown = false;
@@ -702,6 +704,7 @@ async function boot() {
     window.vm = vm;
     displayCtl.attach(vm);
     syncGuestCursor(vm);
+    sessionBridge = attachSessionBridge(vm, { canvas, log });
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
@@ -743,6 +746,8 @@ function cleanupVm() {
   timerId = 0;
   bootAbort = null;
   displayCtl.detach();
+  sessionBridge?.dispose();
+  sessionBridge = null;
   vm = null;
   window.vm = null;
   shown = false;
