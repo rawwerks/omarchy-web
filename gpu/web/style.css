@@ -237,8 +237,9 @@ html, body {
   object-fit: contain;
   outline: none;
   background: #0d0f17;
+  cursor: default;
 }
-.app[data-state="running"] #screen.captured {
+.app[data-cursor="guest"][data-state="running"] #screen.captured {
   cursor: none;
 }
 

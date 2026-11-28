@@ -53,6 +53,8 @@ const telUptime = document.getElementById("tel-uptime");
 
 if (params.get("cpus")) cfgCpus.value = params.get("cpus");
 if (params.get("mem")) cfgMem.value = params.get("mem");
+const useGuestCursor = params.get("cursor") === "guest";
+appEl.dataset.cursor = useGuestCursor ? "guest" : "host";
 
 let vm = null;
 let audio = null;
@@ -71,6 +73,46 @@ let estimatedBootBytes = 140 * 1024 * 1024;
 let imageSource = null; // { kind: "erofs", totalSize, estBootBytes } | { kind: "local", totalSize, estBootBytes }
 let firstGpuFrameAt = 0;
 let lastRevealProbeAt = 0;
+
+// Keep the host OS hardware cursor visible (0ms latency) and hide Hyprland's
+// software cursor inside the guest unless ?cursor=guest is explicitly requested.
+async function syncGuestCursor(targetVm) {
+  if (!targetVm) return;
+  const invisible = useGuestCursor ? "false" : "true";
+  const script = `
+set -eu
+U=omarchy
+UID_=$(id -u "$U" 2>/dev/null || echo 1000)
+HYPR_DIR="/home/$U/.config/hypr"
+mkdir -p "$HYPR_DIR"
+tmp="$HYPR_DIR/.browser.lua.tmp"
+cat > "$tmp" <<'LUA'
+hl.config({
+  cursor = {
+    no_hardware_cursors = 1,
+    invisible = ${invisible},
+  },
+})
+if omarchy_startup_cursor and omarchy_startup_cursor.config then
+  omarchy_startup_cursor.config.invisible = ${invisible}
+end
+LUA
+if ! cmp -s "$tmp" "$HYPR_DIR/browser.lua" 2>/dev/null; then
+  chown "$U:$U" "$tmp"
+  mv -f "$tmp" "$HYPR_DIR/browser.lua"
+  sig=$(ls "/run/user/$UID_/hypr" 2>/dev/null | head -n 1 || true)
+  if [ -n "$sig" ]; then
+    runuser -u "$U" -- env XDG_RUNTIME_DIR="/run/user/$UID_" HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+      hyprctl reload >/dev/null 2>&1 || true
+  fi
+else
+  rm -f "$tmp"
+fi
+`;
+  try {
+    await targetVm.exec("/bin/bash", ["-c", script], { user: "root", timeout: 15000 });
+  } catch {}
+}
 
 let armed = false;
 let disarmTimer = 0;
@@ -422,6 +464,7 @@ function markDisplayLive(mode) {
   btnAudio.hidden = false;
   focusHint.hidden = true;
   setCaptured(true);
+  syncGuestCursor(vm);
   log(`desktop live (${mode}) after ${((performance.now() - bootStartedAt) / 1000).toFixed(1)}s`);
 }
 
@@ -613,6 +656,7 @@ async function boot() {
 
     vm = instance;
     window.vm = vm;
+    syncGuestCursor(vm);
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;

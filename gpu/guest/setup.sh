@@ -107,13 +107,18 @@ sudo -u "$OMARCHY_USER" -H bash -lc '
     sed -i "s/local omarchy_gdk_scale = .*/local omarchy_gdk_scale = 1/" "$HOME/.config/hypr/monitors.lua"
   fi
 
-  # Software cursor (unkernel virtio-gpu cursorq is a no-op) + browser tuning
+  # Use zero-lag native host OS cursor by default (unkernel virtio-gpu cursorq
+  # is a no-op, so a guest software cursor adds frame-pipeline latency).
   cat > "$HOME/.config/hypr/browser.lua" <<EOF
 hl.config({
   cursor = {
     no_hardware_cursors = 1,
+    invisible = true,
   },
 })
+if omarchy_startup_cursor and omarchy_startup_cursor.config then
+  omarchy_startup_cursor.config.invisible = true
+end
 EOF
   if ! grep -q "hypr.browser" "$HOME/.config/hypr/hyprland.lua"; then
     echo '\''require("hypr.browser")'\'' >> "$HOME/.config/hypr/hyprland.lua"
