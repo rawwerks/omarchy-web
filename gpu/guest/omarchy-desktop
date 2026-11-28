@@ -24,6 +24,51 @@ for _ in $(seq 1 30); do
   sleep 0.2
 done
 
+# Configure initial HiDPI scale from virtio-gpu EDID physical dimensions when
+# DPI >= 144 (e.g. Retina 2x), before Hyprland loads ~/.config/hypr/hyprland.lua.
+edid_file=$(ls /sys/class/drm/card0-*/edid 2>/dev/null | head -n 1 || true)
+if [ -n "$edid_file" ] && [ -s "$edid_file" ]; then
+  read -r w h mmw < <(python3 - "$edid_file" <<'PY' 2>/dev/null || echo "0 0 0"
+import sys
+b = open(sys.argv[1], "rb").read()
+if len(b) >= 72:
+    w = b[56] | ((b[58] >> 4) << 8)
+    h = b[59] | ((b[61] >> 4) << 8)
+    mmw = b[66] | ((b[68] >> 4) << 8)
+    print(w, h, mmw)
+else:
+    print(0, 0, 0)
+PY
+  )
+  if [ "${w:-0}" -gt 0 ] && [ "${mmw:-0}" -gt 0 ]; then
+    dpi=$(( (w * 254 + mmw * 5) / (mmw * 10) ))
+    scale=1
+    [ "$dpi" -ge 144 ] && scale=2
+    lw=$(( w / scale ))
+    lh=$(( h / scale ))
+    printf '#!/bin/sh\necho "%d %d"\n' "$lw" "$lh" > /usr/local/bin/magick
+    chmod 0755 /usr/local/bin/magick
+    if [ ! -f "/home/$U/.config/hypr/browser-display.lua" ]; then
+      out=$(basename "$(dirname "$edid_file")" | sed 's/^card0-//')
+      cat > "/home/$U/.config/hypr/browser-display.lua" <<LUA
+omarchy_monitor_panel_settings = false
+hl.env("GDK_SCALE", "$scale")
+hl.monitor({
+  output = "$out",
+  mode = "preferred",
+  position = "0x0",
+  scale = $scale,
+})
+LUA
+      chown "$U:$U" "/home/$U/.config/hypr/browser-display.lua"
+      if ! grep -q 'browser-display.lua' "/home/$U/.config/hypr/hyprland.lua" 2>/dev/null; then
+        printf '\npcall(dofile, os.getenv("HOME") .. "/.config/hypr/browser-display.lua")\n' >> "/home/$U/.config/hypr/hyprland.lua"
+        chown "$U:$U" "/home/$U/.config/hypr/hyprland.lua"
+      fi
+    fi
+  fi
+fi
+
 # Pre-warm all Hyprland Lua config files & theme wallpaper into Linux page cache
 # BEFORE Hyprland starts its strict 1.5s Lua reload budget (prevents cold HTTP
 # Range latency from causing a Lua config timeout).
