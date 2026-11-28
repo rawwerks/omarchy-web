@@ -1,0 +1,30 @@
+{
+  "mode": "chunked",
+  "format": "erofs-zstd",
+  "totalSize": 915316736,
+  "chunkSize": 47185920,
+  "estimatedBootBytes": 244557824,
+  "etag": "\"omarchy-erofs-c67a1df1ce21f792\"",
+  "chunks": [
+    "chunks/000.bin",
+    "chunks/001.bin",
+    "chunks/002.bin",
+    "chunks/003.bin",
+    "chunks/004.bin",
+    "chunks/005.bin",
+    "chunks/006.bin",
+    "chunks/007.bin",
+    "chunks/008.bin",
+    "chunks/009.bin",
+    "chunks/010.bin",
+    "chunks/011.bin",
+    "chunks/012.bin",
+    "chunks/013.bin",
+    "chunks/014.bin",
+    "chunks/015.bin",
+    "chunks/016.bin",
+    "chunks/017.bin",
+    "chunks/018.bin",
+    "chunks/019.bin"
+  ]
+}

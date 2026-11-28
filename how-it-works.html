@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Omarchy in a Tab Was Made</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body { overflow: auto; height: auto; }
+    .article-page {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    .article-wrap {
+      width: min(760px, 100%);
+      margin: 0 auto;
+      padding: 56px 24px 96px;
+    }
+    .article-hero {
+      margin-bottom: 44px;
+      padding-bottom: 32px;
+      border-bottom: 1px solid var(--border);
+    }
+    .article-hero h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 4.5vw, 3rem);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.08;
+      text-wrap: balance;
+    }
+    .article-hero p {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.65;
+      color: var(--fg-muted);
+      max-width: 62ch;
+    }
+    .stack-diagram {
+      margin: 28px 0 40px;
+      padding: 18px 20px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: #0d0f17;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--fg-muted);
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .stack-diagram b { color: var(--accent); font-weight: 600; }
+    .step-section {
+      margin-top: 44px;
+    }
+    .step-section h2 {
+      margin: 0 0 12px;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--fg);
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      flex: none;
+    }
+    .step-section p {
+      margin: 0 0 14px;
+      font-size: 15px;
+      line-height: 1.72;
+      color: var(--fg-muted);
+      max-width: 68ch;
+    }
+    .step-section ul {
+      margin: 0 0 16px;
+      padding-left: 20px;
+      color: var(--fg-muted);
+      font-size: 14.5px;
+      line-height: 1.7;
+      max-width: 68ch;
+    }
+    .step-section li { margin-bottom: 6px; }
+    .step-section code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface-raised);
+      color: var(--fg);
+      border: 1px solid var(--border);
+    }
+    .code-block {
+      margin: 14px 0 18px;
+      padding: 14px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #090a0f;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.6;
+      color: #c8d2f0;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .back-cta {
+      margin-top: 56px;
+      padding-top: 32px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .back-cta p {
+      margin: 0;
+      color: var(--fg-muted);
+      font-size: 14.5px;
+    }
+    .back-cta a.boot-btn {
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="article-page">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="./" aria-label="Back to Omarchy in a Tab">
+          <img src="assets/logo-light.svg" alt="Omarchy" class="brand-logo" width="106" height="25">
+        </a>
+        <span class="state-pill">
+          <span class="state-dot" style="background: var(--accent)"></span>
+          <span>Architecture Guide</span>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <a class="chrome-btn" href="./" style="text-decoration: none;">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+          <span>Back to Launcher</span>
+        </a>
+      </div>
+    </header>
+
+    <main class="article-wrap">
+      <div class="article-hero">
+        <h1>How Omarchy runs natively in a browser tab.</h1>
+        <p>
+          No remote desktop stream, no VNC server, and no cloud VM. Every packet of systemd, Hyprland, Quickshell, and Arch Linux ARM runs locally inside your browser tab on a WebAssembly Linux 7 kernel and WebGL2 virtio-gpu.
+        </p>
+      </div>
+
+      <div class="stack-diagram"><b>Browser Tab (Static Site on GitHub Pages)</b>
+  ├─ <b>Service Worker (sw.js)</b>
+  │    ├─ Injects COOP/COEP headers → enables SharedArrayBuffer &amp; 4-vCPU SMP
+  │    └─ Translates HTTP Range reads across ≤45 MiB zstd EROFS chunks
+  ├─ <b>unkernel.wasm (Linux 7.3.4 compiled to WebAssembly)</b>
+  │    ├─ Real Linux MMU, ext4, EROFS (zstd), overlayfs, cgroups, systemd
+  │    └─ <b>kwemu</b> aarch64 JIT running unmodified Arch Linux ARM binaries
+  ├─ <b>virgl.wasm (virglrenderer → WebGL2)</b>
+  │    └─ Hardware-accelerated virtio-gpu 3D scanout (/dev/dri/card0 → ImageBitmap)
+  └─ <b>Arch Linux ARM + Omarchy 4.5</b>
+       ├─ systemd 261 + udev + VT-less seatd (SEATD_VTBOUND=0)
+       ├─ Hyprland 0.56 (Lua config, GLES 3.0, software cursor, AQ_NO_MODIFIERS=1)
+       └─ Quickshell + Tokyo Night + Foot + Neovim + Starship + Btop</div>
+
+      <section class="step-section">
+        <h2><span class="step-num">Step 1</span> Booting a real Linux 7 kernel in WebAssembly</h2>
+        <p>
+          Rather than emulating an x86 PC or faking POSIX syscalls in JavaScript, this runs <code>unkernel</code>: Linux 7.3.4 compiled straight to WebAssembly (<code>unkernel.wasm</code>) with a real software MMU and a multi-CPU SMP patch. Syscalls, page faults, overlayfs, cgroups, and EROFS run at WebAssembly speed, while unmodified <code>aarch64</code> Linux binaries run on <code>kwemu</code> (an interpreter + WebAssembly JIT across 4 Web Workers).
+        </p>
+      </section>
+
+      <section class="step-section">
+        <h2><span class="step-num">Step 2</span> Preparing an Arch Linux ARM base image for unkernel</h2>
+        <p>
+          Unkernel's bundled initramfs looks for a read-only root image labelled <code>kwroot</code> containing <code>/usr/lib/kw-distro</code>, then mounts an overlayfs whose writable upper layer lives on a persistent disk labelled <code>kwdata</code>. Stock Arch Linux ARM doesn't include those markers or unkernel's <code>kwtty</code> vsock daemon, so <code>gpu/build.sh</code> builds <code>arch.ext4</code> rootlessly under <code>fakeroot</code> with three additions:
+        </p>
+        <ul>
+          <li><code>/usr/lib/kw-distro</code> (<code>omarchy</code>) and <code>/usr/lib/kw-image</code> so overlayfs persists changes to <code>kwdata</code> instead of falling back to RAM <code>tmpfs</code>.</li>
+          <li><code>kwtty.service</code> running <code>/usr/bin/kwbox tty serve</code> over <code>AF_VSOCK</code> port 1022, enabling host 9p mounts (<code>/mnt/stage</code>) and live <code>vm.exec()</code> diagnostics.</li>
+          <li>An <code>hvc0</code> serial autologin drop-in so the browser's slide-up Console drawer drops straight into a diagnostic shell.</li>
+        </ul>
+      </section>
+
+      <section class="step-section">
+        <h2><span class="step-num">Step 3</span> Installing Omarchy 4.5 inside the guest under Node</h2>
+        <p>
+          <code>gpu/install.mjs</code> boots <code>arch.ext4</code> + an 8 GiB sparse <code>omarchy.img</code> (<code>kwdata</code>) under Node with direct host networking and runs <code>gpu/guest/setup.sh</code> cleanly over <code>vm.spawn()</code>:
+        </p>
+        <ul>
+          <li>Removes the unused bare-metal <code>linux-aarch64</code> kernel and 1.3 GiB of <code>linux-firmware-*</code> packages before updating.</li>
+          <li>Adds <code>DisableSandbox</code> to <code>/etc/pacman.conf</code> (pacman 7's Landlock sandbox isn't present in the Wasm kernel) and points <code>/etc/pacman.d/mirrorlist</code> at Omarchy's matched aarch64 stable snapshot (<code>arm-stable-mirror.omarchy.org</code>) alongside <code>pkgs.omarchy.org/stable/aarch64</code> so Hyprland and Aquamarine sonames match exactly.</li>
+          <li>Installs <code>extra/mesa</code> explicitly first so <code>opengl-driver</code> gets Mesa's <code>virgl</code> driver instead of Apple Silicon's <code>mesa-aurora</code>.</li>
+          <li>Installs real <code>omarchy</code>, <code>omarchy-settings</code>, <code>hyprland</code>, <code>quickshell</code>, <code>seatd</code>, <code>foot</code>, <code>neovim</code>, <code>btop</code>, <code>fastfetch</code>, <code>lazygit</code>, <code>starship</code>, and core utilities, keeping all Omarchy themes (with intro videos removed and one background image per theme, shrinking themes from 171 MB to 33 MB).</li>
+        </ul>
+      </section>
+
+      <section class="step-section">
+        <h2><span class="step-num">Step 4</span> Making Hyprland &amp; Quickshell run without VTs or bare-metal DRM</h2>
+        <p>
+          Getting a real Wayland compositor to render inside a browser's WebGL2 canvas required solving five subtle Linux graphics details:
+        </p>
+        <ul>
+          <li><strong>VT-less seat management:</strong> <code>unkernel.wasm</code> has no <code>CONFIG_VT</code> (<code>/dev/tty0</code> does not exist). Running <code>seatd -g video</code> with <code>SEATD_VTBOUND=0</code> creates a clean non-VT <code>seat0</code> so Aquamarine acquires <code>/dev/dri/card0</code> and <code>/dev/input/event*</code>.</li>
+          <li><strong>Real systemd user session:</strong> Omarchy's <code>uwsm-app</code> launcher and PipeWire require <code>user@.service</code> and a D-Bus session bus. Enabling linger and starting <code>user@UID.service</code> before <code>Hyprland</code> makes <code>Super+Return</code> and desktop portals work.</li>
+          <li><strong>Software cursors &amp; modifier-less DRM:</strong> Unkernel's <code>virtio-gpu</code> acknowledges hardware cursor queues as no-ops, so Hyprland runs with <code>cursor.no_hardware_cursors = 1</code> and <code>AQ_NO_MODIFIERS=1</code>, compositing the pointer directly onto the 3D scanout.</li>
+          <li><strong>Zero-cost animations &amp; Quickshell rendering:</strong> Because <code>systemd-detect-virt</code> returns <code>none</code> inside unkernel, Omarchy's <code>no-animations.lua</code> and <code>window-opaque.lua</code> toggles are applied unconditionally, and Quickshell renders crisp Wayland SHM layers via <code>QT_QUICK_BACKEND=software</code> straight into Hyprland's hardware WebGL2 <code>virgl</code> compositor.</li>
+          <li><strong>Log permissions:</strong> Logs go to <code>/var/log/omarchy-desktop.log</code> rather than sticky <code>/tmp</code> (where Linux's <code>fs.protected_regular</code> blocks root from reopening user-owned files).</li>
+        </ul>
+      </section>
+
+      <section class="step-section">
+        <h2><span class="step-num">Step 5</span> Shipping a multi-gigabyte desktop on static GitHub Pages</h2>
+        <p>
+          GitHub Pages caps individual files at 100 MB, sites at 1 GB, and does not allow custom <code>COOP</code>/<code>COEP</code> HTTP headers needed for <code>SharedArrayBuffer</code>. To run 100% statically with zero external storage:
+        </p>
+        <ul>
+          <li><strong>Compressed EROFS image:</strong> <code>gpu/pack-pages.mjs</code> flattens the installed rootfs into a single read-only <code>zstd</code>-compressed EROFS image (<code>mkfs.erofs -zzstd,9 -L kwroot</code>) that the Wasm kernel mounts and decompresses on the fly.</li>
+          <li><strong>45 MiB static chunks + Range stitching:</strong> The EROFS file is split into <code>&lt;45 MiB</code> static files under <code>distros/chunks/</code> with a JSON manifest. The Service Worker (<code>sw.js</code>) intercepts <code>Range</code> requests for <code>distros/omarchy.erofs</code>, fetches only the exact overlapping byte slices needed for each disk block, and injects <code>COOP: same-origin</code> + <code>COEP: require-corp</code> on every response.</li>
+          <li><strong>Persistent browser storage:</strong> User changes made inside the running Omarchy desktop are written to unkernel's built-in <code>kwdata</code> overlay stored locally in your browser's IndexedDB.</li>
+        </ul>
+      </section>
+
+      <div class="back-cta">
+        <p>Ready to try it locally in your browser?</p>
+        <a class="boot-btn" href="./">
+          <svg class="boot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+            <line x1="12" y1="2" x2="12" y2="12"/>
+          </svg>
+          <span>Open Omarchy Launcher</span>
+        </a>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
