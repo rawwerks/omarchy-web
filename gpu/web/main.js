@@ -1,6 +1,7 @@
 // Omarchy 4.5 in a browser tab — works on both GitHub Pages (chunked zstd EROFS
 // via sw.js + COOP/COEP, with direct-chunk fallback if SW is bypassed) and local serve.mjs.
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
+import { attachSessionBridge } from "./clipboard.js";
 
 const W = 1280;
 const H = 720;
@@ -56,6 +57,7 @@ if (params.get("mem")) cfgMem.value = params.get("mem");
 
 let vm = null;
 let audio = null;
+let sessionBridge = null;
 let bootAbort = null;
 let cancelled = false;
 let shown = false;
@@ -613,6 +615,7 @@ async function boot() {
 
     vm = instance;
     window.vm = vm;
+    sessionBridge = attachSessionBridge(vm, { canvas, log });
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
@@ -653,6 +656,8 @@ function cleanupVm() {
   rafId = 0;
   timerId = 0;
   bootAbort = null;
+  sessionBridge?.dispose();
+  sessionBridge = null;
   vm = null;
   window.vm = null;
   shown = false;
