@@ -157,10 +157,35 @@ chmod 0755 /usr/local/bin/quickshell
 if [ -x /usr/bin/omacalc ]; then
   cat > /usr/local/bin/omacalc <<'CALC'
 #!/bin/sh
-exec env QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" /usr/bin/omacalc "$@"
+exec env -u QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" /usr/bin/omacalc "$@"
 CALC
   chmod 0755 /usr/local/bin/omacalc
 fi
+
+# Pure-Python gtk-launch shim (survives stripping tinysparql in pack-pages.mjs)
+cat > /usr/local/bin/gtk-launch <<'GTKL'
+#!/usr/bin/python3
+import configparser, os, re, shlex, subprocess, sys
+args = [a for a in sys.argv[1:] if not a.startswith("-")]
+if not args: sys.exit(1)
+app = args[0] if args[0].endswith(".desktop") else args[0] + ".desktop"
+for d in (os.path.expanduser("~/.local/share/applications"), "/usr/local/share/applications", "/usr/share/applications"):
+    p = os.path.join(d, app)
+    if os.path.isfile(p):
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(p, encoding="utf-8")
+        sec = cp["Desktop Entry"]
+        toks = [re.sub(r"%[fFuUdDnNickvm]", "", t) for t in shlex.split(sec.get("Exec", ""))]
+        toks = [t for t in toks if t] + args[1:]
+        cmd = ["foot", "-e"] + toks if sec.get("Terminal", "false").lower() == "true" else toks
+        env = os.environ.copy()
+        env.pop("QT_QPA_PLATFORMTHEME", None)
+        env.setdefault("QT_QUICK_BACKEND", "software")
+        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        sys.exit(0)
+sys.exit(2)
+GTKL
+chmod 0755 /usr/local/bin/gtk-launch
 
 # Fast browser-mode uwsm-app launcher (Hyprland starts directly without uwsm)
 cat > /usr/local/bin/uwsm-app <<'UWSM'
