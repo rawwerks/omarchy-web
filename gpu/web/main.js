@@ -1,6 +1,7 @@
 // Omarchy 4.5 in a browser tab — works on both GitHub Pages (chunked zstd EROFS
 // via sw.js + COOP/COEP, with direct-chunk fallback if SW is bypassed) and local serve.mjs.
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
+import { installGuestAppFixes } from "./apps.js";
 
 const W = 1280;
 const H = 720;
@@ -422,6 +423,7 @@ function markDisplayLive(mode) {
   btnAudio.hidden = false;
   focusHint.hidden = true;
   setCaptured(true);
+  installGuestAppFixes(vm, { log });
   log(`desktop live (${mode}) after ${((performance.now() - bootStartedAt) / 1000).toFixed(1)}s`);
 }
 
@@ -613,6 +615,7 @@ async function boot() {
 
     vm = instance;
     window.vm = vm;
+    installGuestAppFixes(vm, { log });
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
