@@ -11,6 +11,7 @@ Boot real **Omarchy 4.5** (Arch Linux ARM, systemd, Hyprland 0.56, Quickshell, F
 - **`kwemu` aarch64 JIT** runs unmodified Arch Linux ARM binaries across up to 4 Web Workers (SMP).
 - **`virgl.wasm` over WebGL2** exposes a hardware-accelerated `virtio-gpu` 3D device (`/dev/dri/card0`) to Hyprland.
 - **100% static GitHub Pages delivery:** `gpu/web/sw.js` injects `COOP`/`COEP` headers for `SharedArrayBuffer` and stitches HTTP `Range` requests across `≤45 MiB` static chunks of a zstd-compressed EROFS rootfs (`omarchy.erofs`). Your changes persist locally in IndexedDB.
+- **Native desktop ergonomics:** Auto Retina/HiDPI (`2x`) scaling with live window resize (`virtio-gpu` EDID hotplug + Hyprland reload), zero-lag host hardware cursor (`?cursor=guest` opt-in for guest software cursor), bidirectional Wayland clipboard (`wl-copy`/`wl-paste`) + host timezone sync, macOS `⌘` chord handling, and edge-to-edge **Kiosk** mode (`?kiosk=1&instant=1`).
 
 ## Build & run locally
 
