@@ -1,9 +1,9 @@
 // Omarchy 4.5 in a browser tab — works on both GitHub Pages (chunked zstd EROFS
 // via sw.js + COOP/COEP, with direct-chunk fallback if SW is bypassed) and local serve.mjs.
 import { BaseDisk, checkSupport, createAudioOut, createKernel, domCodeToLinux } from "./unkernel/web.mjs";
+import { createDisplayController, pointerPosInCanvas } from "./display.js";
+import { attachSessionBridge } from "./clipboard.js";
 
-const W = 1280;
-const H = 720;
 const params = new URLSearchParams(location.search);
 
 const appEl = document.querySelector(".app");
@@ -22,6 +22,7 @@ const disarmBtn = document.getElementById("btn-disarm");
 const armHint = document.getElementById("arm-hint");
 const cfgCpus = document.getElementById("cfg-cpus");
 const cfgMem = document.getElementById("cfg-mem");
+const cfgDisplay = document.getElementById("cfg-display");
 
 const bootOverlay = document.getElementById("boot-overlay");
 const bootStageText = document.getElementById("boot-stage-text");
@@ -37,8 +38,12 @@ const focusHint = document.getElementById("focus-hint");
 const btnAudio = document.getElementById("btn-audio");
 const btnConsole = document.getElementById("btn-console");
 const btnShot = document.getElementById("btn-shot");
+const btnKiosk = document.getElementById("btn-kiosk");
 const btnFullscreen = document.getElementById("btn-fullscreen");
 const btnStop = document.getElementById("btn-stop");
+const kioskPill = document.getElementById("kiosk-pill");
+const btnKioskExit = document.getElementById("btn-kiosk-exit");
+const btnKioskFullscreen = document.getElementById("btn-kiosk-fullscreen");
 
 const consoleDrawer = document.getElementById("console-drawer");
 const consoleOut = document.getElementById("console-output");
@@ -53,9 +58,13 @@ const telUptime = document.getElementById("tel-uptime");
 
 if (params.get("cpus")) cfgCpus.value = params.get("cpus");
 if (params.get("mem")) cfgMem.value = params.get("mem");
+if (params.get("display") && cfgDisplay) cfgDisplay.value = params.get("display");
+const useGuestCursor = params.get("cursor") === "guest";
+appEl.dataset.cursor = useGuestCursor ? "guest" : "host";
 
 let vm = null;
 let audio = null;
+let sessionBridge = null;
 let bootAbort = null;
 let cancelled = false;
 let shown = false;
@@ -71,9 +80,65 @@ let estimatedBootBytes = 140 * 1024 * 1024;
 let imageSource = null; // { kind: "erofs", totalSize, estBootBytes } | { kind: "local", totalSize, estBootBytes }
 let firstGpuFrameAt = 0;
 let lastRevealProbeAt = 0;
+let canvasNeedsRedraw = false;
+
+// Keep the host OS hardware cursor visible (0ms latency) and hide Hyprland's
+// software cursor inside the guest unless ?cursor=guest is explicitly requested.
+async function syncGuestCursor(targetVm) {
+  if (!targetVm) return;
+  const invisible = useGuestCursor ? "false" : "true";
+  const script = `
+set -eu
+U=omarchy
+UID_=$(id -u "$U" 2>/dev/null || echo 1000)
+HYPR_DIR="/home/$U/.config/hypr"
+mkdir -p "$HYPR_DIR"
+tmp="$HYPR_DIR/.browser.lua.tmp"
+cat > "$tmp" <<'LUA'
+hl.config({
+  cursor = {
+    no_hardware_cursors = 1,
+    invisible = ${invisible},
+  },
+})
+if omarchy_startup_cursor and omarchy_startup_cursor.config then
+  omarchy_startup_cursor.config.invisible = ${invisible}
+end
+LUA
+if ! cmp -s "$tmp" "$HYPR_DIR/browser.lua" 2>/dev/null; then
+  chown "$U:$U" "$tmp"
+  mv -f "$tmp" "$HYPR_DIR/browser.lua"
+  sig=$(ls "/run/user/$UID_/hypr" 2>/dev/null | head -n 1 || true)
+  if [ -n "$sig" ]; then
+    runuser -u "$U" -- env XDG_RUNTIME_DIR="/run/user/$UID_" HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+      hyprctl reload >/dev/null 2>&1 || true
+  fi
+else
+  rm -f "$tmp"
+fi
+`;
+  try {
+    await targetVm.exec("/bin/bash", ["-c", script], { user: "root", timeout: 15000 });
+  } catch {}
+}
 
 let armed = false;
 let disarmTimer = 0;
+const instantBoot = params.get("instant") === "1";
+
+function setKiosk(on) {
+  const active = !!on;
+  appEl.dataset.kiosk = String(active);
+  btnKiosk?.setAttribute("aria-pressed", String(active));
+  if (kioskPill) kioskPill.hidden = !active;
+  window.dispatchEvent(new Event("resize"));
+}
+if (params.get("kiosk") === "1") {
+  setKiosk(true);
+}
+if (instantBoot && armHint) {
+  armHint.textContent = "Instant launch enabled — single click boots Omarchy.";
+}
 
 const consoleLines = [];
 const MAX_CONSOLE_LINES = 600;
@@ -146,6 +211,21 @@ const log = (msg) => {
     fetch("./log", { method: "POST", body: `${new Date().toISOString()} ${msg}` }).catch(() => {});
   }
 };
+
+const displayCtl = createDisplayController({
+  frameEl: displayFrame,
+  selectEl: cfgDisplay,
+  params,
+  log,
+});
+function formatResLabel(w, h) {
+  const s = displayCtl.getSpec();
+  return s.scale > 1 ? `${w}×${h} @${s.scale}x` : `${w}×${h}`;
+}
+{
+  const s = displayCtl.getSpec();
+  telRes.textContent = formatResLabel(s.width, s.height);
+}
 
 function showError(msg) {
   launcherErr.textContent = msg;
@@ -396,9 +476,13 @@ async function runPreflight() {
 // not just Hyprland's initial empty black screen before Quickshell finishes.
 function hasDesktopPixels() {
   try {
-    const pts = [[300, 200], [640, 360], [980, 220], [420, 520], [900, 520]];
+    const cw = Math.max(16, canvas.width || 1280);
+    const ch = Math.max(16, canvas.height || 720);
+    const pts = [[0.23, 0.28], [0.5, 0.5], [0.76, 0.3], [0.33, 0.72], [0.7, 0.72]];
     let sum = 0;
-    for (const [x, y] of pts) {
+    for (const [fx, fy] of pts) {
+      const x = Math.min(cw - 1, Math.floor(cw * fx));
+      const y = Math.min(ch - 1, Math.floor(ch * fy));
       const d = ctx.getImageData(x, y, 1, 1).data;
       sum += d[0] + d[1] + d[2];
     }
@@ -422,6 +506,7 @@ function markDisplayLive(mode) {
   btnAudio.hidden = false;
   focusHint.hidden = true;
   setCaptured(true);
+  syncGuestCursor(vm);
   log(`desktop live (${mode}) after ${((performance.now() - bootStartedAt) / 1000).toFixed(1)}s`);
 }
 
@@ -434,12 +519,14 @@ function maybeRevealDesktop(mode, now) {
     setStep("desktop");
     setProgress(95, "Starting Quickshell bar & Tokyo Night desktop…");
     log(`first GPU frame (${mode}) after ${((now - bootStartedAt) / 1000).toFixed(1)}s — waiting for desktop shell`);
+    displayCtl.ensureApplied();
   }
   if (now - lastRevealProbeAt >= 400) {
     lastRevealProbeAt = now;
     const waitedMs = now - firstGpuFrameAt;
     if (hasDesktopPixels() || waitedMs > 75000) {
       markDisplayLive(mode);
+      displayCtl.ensureApplied();
     } else if (waitedMs > 5000 && bootProgressPct < 99) {
       setProgress(Math.min(99, 95 + Math.floor(waitedMs / 8000)));
     }
@@ -448,8 +535,16 @@ function maybeRevealDesktop(mode, now) {
 
 function drawLoop(now) {
   if (!vm) return;
-  const g = vm.gl?.gpu?.drawFrame(ctx);
+  const sc = vm.gl?.gpu?.scanout;
+  if (sc && sc.width > 0 && sc.height > 0 && (canvas.width !== sc.width || canvas.height !== sc.height)) {
+    canvas.width = sc.width;
+    canvas.height = sc.height;
+    telRes.textContent = formatResLabel(sc.width, sc.height);
+    canvasNeedsRedraw = true;
+  }
+  const g = vm.gl?.gpu?.drawFrame(ctx, canvasNeedsRedraw);
   if (g === true) {
+    canvasNeedsRedraw = false;
     frameCount++;
     maybeRevealDesktop("virtio-gpu 3D (virgl)", now);
   } else if (g === null) {
@@ -458,7 +553,7 @@ function drawLoop(now) {
       if (canvas.width !== f.width || canvas.height !== f.height) {
         canvas.width = f.width;
         canvas.height = f.height;
-        telRes.textContent = `${f.width}×${f.height}`;
+        telRes.textContent = formatResLabel(f.width, f.height);
       }
       ctx.putImageData(new ImageData(f.data, f.width, f.height), 0, 0);
       frameCount++;
@@ -574,6 +669,11 @@ async function boot() {
       ? [{ kind: "data", template: "bundled", name: "omarchy-erofs-data" }]
       : [{ kind: "http", url: new URL("./disk/omarchy.img", location.href).href, persist: "omarchy-web-v2" }];
 
+    const initialSpec = displayCtl.getSpec();
+    canvas.width = initialSpec.width;
+    canvas.height = initialSpec.height;
+    telRes.textContent = formatResLabel(initialSpec.width, initialSpec.height);
+
     let lastKernelLoaded = 0;
     const instance = await createKernel({
       worker: useWorker,
@@ -582,7 +682,15 @@ async function boot() {
       signal: bootAbort.signal,
       distro: distroOpt,
       disks,
-      display: { width: W, height: H, dpi: 96 },
+      display: () => {
+        const s = displayCtl.getSpec();
+        return { width: s.width, height: s.height, dpi: s.dpi };
+      },
+      onDisplay: (mode) => {
+        if (mode && mode.width > 0 && mode.height > 0) {
+          telRes.textContent = formatResLabel(mode.width, mode.height);
+        }
+      },
       sound: audio,
       gpu: true,
       gl: { forwarder: false },
@@ -613,6 +721,9 @@ async function boot() {
 
     vm = instance;
     window.vm = vm;
+    displayCtl.attach(vm);
+    syncGuestCursor(vm);
+    sessionBridge = attachSessionBridge(vm, { canvas, log });
     btnStop.hidden = false;
     btnShot.hidden = false;
     btnAudio.hidden = false;
@@ -653,6 +764,9 @@ function cleanupVm() {
   rafId = 0;
   timerId = 0;
   bootAbort = null;
+  displayCtl.detach();
+  sessionBridge?.dispose();
+  sessionBridge = null;
   vm = null;
   window.vm = null;
   shown = false;
@@ -676,10 +790,26 @@ function cleanupVm() {
 // browser sees it. Support Right Alt (incl. AltGraph on EU/Nordic keyboards),
 // Ctrl+Alt+<key> -> Super+<key>, a one-shot Super button, and clickable chords.
 const KEY_LEFTMETA = 125;
+const KEY_RIGHTMETA = 126;
 const KEY_LEFTCTRL = 29;
 const KEY_RIGHTCTRL = 97;
 const KEY_LEFTALT = 56;
 const KEY_RIGHTALT = 100;
+const LOCKED_KEYS = [
+  "MetaLeft",
+  "MetaRight",
+  "AltLeft",
+  "AltRight",
+  "KeyW",
+  "KeyT",
+  "KeyN",
+  "KeyQ",
+  "Space",
+  "Tab",
+  "Escape",
+];
+const IS_APPLE_HOST = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const metaHeldKeys = new Set();
 const btnSuperSticky = document.getElementById("btn-super-sticky");
 
 let inputCaptured = false;
@@ -695,9 +825,10 @@ function setCaptured(on) {
     canvas.focus({ preventScroll: true });
     audio?.resume();
     if (document.fullscreenElement) {
-      navigator.keyboard?.lock?.().catch(() => {});
+      navigator.keyboard?.lock?.(LOCKED_KEYS).catch(() => {});
     }
   } else {
+    metaHeldKeys.clear();
     vm?.evdev?.releaseAll();
   }
 }
@@ -747,7 +878,7 @@ window.addEventListener("keydown", (e) => {
   }
 
   // Ctrl + Alt + <key> -> Guest Super + <key> (works on Omarchy/Hyprland/macOS hosts!)
-  const isModOnly = k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT || k === KEY_RIGHTALT || k === KEY_LEFTMETA;
+  const isModOnly = k === KEY_LEFTCTRL || k === KEY_RIGHTCTRL || k === KEY_LEFTALT || k === KEY_RIGHTALT || k === KEY_LEFTMETA || k === KEY_RIGHTMETA;
   if (e.ctrlKey && e.altKey && !isAltRight(e) && !isModOnly) {
     e.preventDefault();
     e.stopPropagation();
@@ -758,6 +889,11 @@ window.addEventListener("keydown", (e) => {
     vm.evdev.key(k, true);
     ctrlAltMappedKey = k;
     return;
+  }
+
+  // macOS swallows keyup for non-modifier keys pressed while Command (Meta) is held.
+  if (IS_APPLE_HOST && e.metaKey && !isModOnly) {
+    metaHeldKeys.add(k);
   }
 
   vm.evdev.key(k, true);
@@ -779,6 +915,13 @@ window.addEventListener("keyup", (e) => {
     return;
   }
 
+  if (IS_APPLE_HOST && (k === KEY_LEFTMETA || k === KEY_RIGHTMETA) && metaHeldKeys.size > 0) {
+    for (const held of metaHeldKeys) vm.evdev.key(held, false);
+    metaHeldKeys.clear();
+  } else {
+    metaHeldKeys.delete(k);
+  }
+
   vm.evdev.key(k, false);
   e.preventDefault();
   e.stopPropagation();
@@ -796,9 +939,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("fullscreenchange", () => {
-  if (document.fullscreenElement && shown) {
-    setCaptured(true);
-    navigator.keyboard?.lock?.().catch(() => {});
+  if (document.fullscreenElement) {
+    navigator.keyboard?.lock?.(LOCKED_KEYS).catch(() => {});
+    if (shown) setCaptured(true);
+  } else {
+    navigator.keyboard?.unlock?.();
   }
 });
 
@@ -810,13 +955,7 @@ displayFrame.addEventListener("pointerdown", (e) => {
 });
 
 const BTN = [0x110, 0x112, 0x111]; // left, middle, right
-const pointerPos = (e) => {
-  const r = canvas.getBoundingClientRect();
-  return [
-    Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
-    Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)),
-  ];
-};
+const pointerPos = (e) => pointerPosInCanvas(canvas, e.clientX, e.clientY);
 
 canvas.addEventListener("pointermove", (e) => vm?.evdev?.moveTo(...pointerPos(e)));
 canvas.addEventListener("pointerdown", (e) => {
@@ -850,8 +989,8 @@ for (const btn of document.querySelectorAll("[data-chord]")) {
 // ── Chrome controls ────────────────────────────────────────────────
 bootBtn.addEventListener("click", () => {
   if (bootBtn.disabled) return;
-  if (!armed) armBoot();
-  else boot();
+  if (instantBoot || armed) boot();
+  else armBoot();
 });
 disarmBtn.addEventListener("click", disarmBoot);
 btnCancelBoot.addEventListener("click", cancelBoot);
@@ -897,9 +1036,19 @@ consoleForm.addEventListener("submit", (e) => {
   consoleInput.value = "";
 });
 
-btnFullscreen.addEventListener("click", () => {
+function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else displayFrame.requestFullscreen?.().catch(() => {});
+}
+btnFullscreen.addEventListener("click", toggleFullscreen);
+btnKiosk?.addEventListener("click", () => setKiosk(appEl.dataset.kiosk !== "true"));
+btnKioskExit?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setKiosk(false);
+});
+btnKioskFullscreen?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleFullscreen();
 });
 
 window.shot = (name = "shot.png") => new Promise((resolve) => {
