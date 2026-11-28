@@ -72,6 +72,14 @@
           <span>Capture</span>
         </button>
 
+        <button class="chrome-btn" id="btn-kiosk" type="button" title="Toggle edge-to-edge kiosk view (hide outer chrome)" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="18" rx="2"/>
+            <line x1="2" y1="8" x2="22" y2="8"/>
+          </svg>
+          <span>Kiosk</span>
+        </button>
+
         <button class="chrome-btn" id="btn-fullscreen" type="button" title="Toggle fullscreen">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 3 21 3 21 9"/>
@@ -195,6 +203,13 @@
         <!-- Click-to-focus hint when running and unfocused -->
         <div class="focus-hint" id="focus-hint" hidden>
           Click display to capture keyboard · use Right Alt or Ctrl+Alt for Super
+        </div>
+
+        <!-- Subtle hover-reveal controls in edge-to-edge kiosk mode -->
+        <div class="kiosk-pill" id="kiosk-pill" hidden>
+          <button class="kiosk-pill-btn" id="btn-kiosk-fullscreen" type="button" title="Toggle fullscreen">Fullscreen</button>
+          <span class="kiosk-pill-sep" aria-hidden="true">·</span>
+          <button class="kiosk-pill-btn" id="btn-kiosk-exit" type="button" title="Show workstation bars">Exit kiosk</button>
         </div>
       </div>
     </main>
