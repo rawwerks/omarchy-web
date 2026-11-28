@@ -32,7 +32,9 @@ done
 [ "$#" -gt 0 ] || exit 0
 
 UID_=$(id -u)
-export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$UID_}"
+if [ ! -d "\${XDG_RUNTIME_DIR:-}" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$UID_"
+fi
 if [ -z "\${WAYLAND_DISPLAY:-}" ]; then
   wsock=$(ls "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -n 1 || true)
   [ -n "$wsock" ] && export WAYLAND_DISPLAY=$(basename "$wsock")
@@ -47,15 +49,14 @@ fi
 export OMARCHY_PATH="\${OMARCHY_PATH:-/usr/share/omarchy}"
 export PATH="/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin"
 export LANG="\${LANG:-en_US.UTF-8}"
+unset QT_QPA_PLATFORMTHEME
 export QT_QPA_PLATFORM="\${QT_QPA_PLATFORM:-wayland;xcb}"
 export QT_QUICK_BACKEND="\${QT_QUICK_BACKEND:-software}"
 export QT_IMAGEIO_MAXALLOC="\${QT_IMAGEIO_MAXALLOC:-512}"
 export GSK_RENDERER="\${GSK_RENDERER:-cairo}"
 
 if [ "$#" -eq 1 ] && [[ "$1" == *.desktop ]]; then
-  if [ -x /usr/bin/gtk-launch ]; then
-    set -- /usr/bin/gtk-launch "$1"
-  fi
+  set -- /usr/local/bin/gtk-launch "$1"
 fi
 
 if [ "$want_term" = "1" ]; then
@@ -72,12 +73,72 @@ exit 0
 UWSM
 chmod 0755 /usr/local/bin/uwsm-app
 
-# 2. Wrap Omacalc (Qt6 Quick) with the same Wayland SHM software renderer as Quickshell
-#    so it maps immediately instead of stalling on guest RHI EGL.
+# 2. Pure-Python /usr/local/bin/gtk-launch shim: pack-pages.mjs strips tinysparql,
+#    breaking /usr/bin/gtk-launch (libtinysparql-3.0.so.0 not found) and killing
+#    every app in Omarchy's Apps menu (AppLibrary.qml -> uwsm-app -- gtk-launch).
+cat > /usr/local/bin/gtk-launch <<'GTKL'
+#!/usr/bin/python3
+import configparser, os, re, shlex, subprocess, sys
+
+args = [a for a in sys.argv[1:] if not a.startswith("-")]
+if not args:
+    sys.exit(1)
+app = args[0]
+if not app.endswith(".desktop"):
+    app += ".desktop"
+rest = args[1:]
+
+dirs = [
+    os.path.expanduser("~/.local/share/applications"),
+    "/usr/local/share/applications",
+    "/usr/share/applications",
+]
+desktop_file = None
+for d in dirs:
+    cand = os.path.join(d, app)
+    if os.path.isfile(cand):
+        desktop_file = cand
+        break
+if not desktop_file:
+    sys.exit(2)
+
+cp = configparser.ConfigParser(interpolation=None)
+cp.read(desktop_file, encoding="utf-8")
+if "Desktop Entry" not in cp:
+    sys.exit(2)
+sec = cp["Desktop Entry"]
+raw_exec = sec.get("Exec", "").strip()
+if not raw_exec:
+    sys.exit(2)
+term = sec.get("Terminal", "false").strip().lower() == "true"
+
+tokens = []
+for tok in shlex.split(raw_exec):
+    cleaned = re.sub(r"%[fFuUdDnNickvm]", "", tok)
+    if cleaned:
+        tokens.append(cleaned)
+tokens.extend(rest)
+if not tokens:
+    sys.exit(2)
+
+env = os.environ.copy()
+env.pop("QT_QPA_PLATFORMTHEME", None)
+env.setdefault("QT_QUICK_BACKEND", "software")
+env.setdefault("QT_IMAGEIO_MAXALLOC", "512")
+env.setdefault("GSK_RENDERER", "cairo")
+env["PATH"] = "/usr/local/bin:/usr/share/omarchy/bin:/usr/bin:/bin"
+
+cmd = ["foot", "-e"] + tokens if term else tokens
+subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+GTKL
+chmod 0755 /usr/local/bin/gtk-launch
+
+# 3. Wrap Omacalc (Qt6 Quick) with the same Wayland SHM software renderer as Quickshell
+#    so it maps immediately instead of stalling on guest RHI EGL or GTK3 platformtheme.
 if [ -x /usr/bin/omacalc ]; then
   cat > /usr/local/bin/omacalc <<'CALC'
 #!/bin/sh
-exec env QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 QT_QPA_PLATFORM="\${QT_QPA_PLATFORM:-wayland;xcb}" /usr/bin/omacalc "$@"
+exec env -u QT_QPA_PLATFORMTHEME QT_QUICK_BACKEND=software QT_IMAGEIO_MAXALLOC=512 QT_QPA_PLATFORM="\${QT_QPA_PLATFORM:-wayland;xcb}" /usr/bin/omacalc "$@"
 CALC
   chmod 0755 /usr/local/bin/omacalc
 fi
@@ -94,7 +155,7 @@ def restore_cursor_if_needed():
         b = open(os.path.expanduser("~/.config/hypr/browser.lua"), "r").read()
         if "invisible = true" in b:
             subprocess.Popen(
-                ["sh", "-c", "sleep 0.2; hyprctl keyword cursor:invisible true >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1"],
+                ["sh", "-c", "sleep 0.7; hyprctl keyword cursor:invisible true >/dev/null 2>&1 || hyprctl reload >/dev/null 2>&1"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
     except Exception:
